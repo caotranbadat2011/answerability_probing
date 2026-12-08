@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MODEL="${MODEL:-Qwen/Qwen3-4B-Instruct-2507}"
-DATA_DIR="${DATA_DIR:-data/viquad2_probe}"
-CACHE_ROOT="${CACHE_ROOT:-probe/caches/qwen3-4b-viquad2}"
-OUTPUT_DIR="${OUTPUT_DIR:-probe/runs/qwen3-4b-viquad2/best_probe}"
+MODEL="${MODEL:-Qwen/Qwen3.5-9B}"
 PILOT="${PILOT:-0}"
+RUN_SIZE=full
+if [[ "$PILOT" == "1" ]]; then
+  RUN_SIZE=pilot
+fi
+MODEL_SLUG="${MODEL//\//--}"
+DATA_DIR="${DATA_DIR:-data/viquad2_probe_$RUN_SIZE}"
+CACHE_ROOT="${CACHE_ROOT:-probe/caches/$MODEL_SLUG-viquad2-$RUN_SIZE}"
+OUTPUT_DIR="${OUTPUT_DIR:-probe/runs/$MODEL_SLUG-viquad2/$RUN_SIZE}"
 WANDB_ARGS=()
 PREPARE_ARGS=()
 EXTRACT_ARGS=()

@@ -19,7 +19,7 @@ from _device import pick_device  # noqa: E402
 from _loading import load_backbone, load_tokenizer, verify_hidden_states  # noqa: E402
 from _prompts import build_prompt  # noqa: E402
 
-DEFAULT_MODEL = "Qwen/Qwen3-4B-Instruct-2507"
+DEFAULT_MODEL = "Qwen/Qwen3.5-9B"
 
 
 def read_rows(path: Path) -> list[dict]:

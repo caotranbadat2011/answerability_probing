@@ -1,7 +1,7 @@
-# Qwen3-4B answerability probe on ViQuAD2
+# Qwen3.5-9B answerability probe on ViQuAD2
 
 This workflow adapts the paper's frozen-activation linear probe to
-`Qwen/Qwen3-4B-Instruct-2507` and `taidng/UIT-ViQuAD2.0`.
+`Qwen/Qwen3.5-9B` and `taidng/UIT-ViQuAD2.0`.
 
 It deliberately keeps answerability separate from answer generation:
 
@@ -20,7 +20,7 @@ Block `i` is always read from `hidden_states[i + 1]`.
 ## Molab setup
 
 ```bash
-git clone --branch qwen3-4b-viquad2 \
+git clone --branch qwen3.5-9b-viquad2 \
   https://github.com/caotranbadat2011/answerability_probing.git
 cd answerability_probing
 
@@ -34,7 +34,7 @@ Activate W&B only when desired:
 ```bash
 export WANDB_ENABLED=1
 export WANDB_PROJECT=answerability-probing-viquad2
-export WANDB_RUN_NAME=qwen3-4b-viquad2-full
+export WANDB_RUN_NAME=qwen3.5-9b-viquad2-full
 ```
 
 Run a small end-to-end pilot first:
@@ -46,9 +46,6 @@ PILOT=1 bash probe/viquad2/run_molab.sh
 After the pilot succeeds, use fresh output directories for the full run:
 
 ```bash
-DATA_DIR=data/viquad2_probe_full \
-CACHE_ROOT=probe/caches/qwen3-4b-viquad2-full \
-OUTPUT_DIR=probe/runs/qwen3-4b-viquad2/full_probe \
 MIN_ANSWERABLE_ACCURACY=0.85 \
 bash probe/viquad2/run_molab.sh
 ```

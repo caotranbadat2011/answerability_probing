@@ -40,7 +40,8 @@ def load_backbone(name, device, dtype="bfloat16"):
     """
     model = AutoModel.from_pretrained(
         name, dtype=_dtype_for(device, dtype), trust_remote_code=True,
-    ).to(device)
+        device_map={"": device},
+    )
     model.eval()
     tc = text_config(model.config)
     return model, tc.num_hidden_layers + 1, tc.hidden_size     # +1: embedding output is layer 0
