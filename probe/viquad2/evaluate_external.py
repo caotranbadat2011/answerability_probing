@@ -44,7 +44,7 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
-def alqac_rows(laws, questions):
+def alqac_rows(laws, questions, missing_evidence):
     index = {}
     for law in laws:
         law_id = law.get("id", law.get("law_id"))
@@ -62,16 +62,19 @@ def alqac_rows(laws, questions):
             index[key] = body
     for row in questions:
         refs = row["relevant_articles"]
-        if not refs:
-            raise ValueError(f"No gold evidence for ALQAC question {row['question_id']}")
-        context = "\n\n".join(index[str(ref["law_id"]), str(ref["article_id"])] for ref in refs)
+        keys = [(str(ref["law_id"]), str(ref["article_id"])) for ref in refs]
+        missing = [key for key in keys if key not in index]
+        if not keys or missing:
+            missing_evidence.append(dict(source_id=row["question_id"], missing_articles=missing))
+            continue
+        context = "\n\n".join(index[key] for key in keys)
         question = row["text"]
         if choices := row.get("choices"):
             question += "\n" + "\n".join(f"{key}. {value}" for key, value in choices.items())
         yield row["question_id"], question, context, 1
 
 
-def load_rows(name, split):
+def load_rows(name, split, missing_evidence):
     if name == "alqac":
         from huggingface_hub import hf_hub_download
 
@@ -81,7 +84,7 @@ def load_rows(name, split):
             ))
 
         question_file = {"train": "train.json", "test": "private_test_GOLD.json"}[split]
-        yield from alqac_rows(download("law.json"), download(question_file))
+        yield from alqac_rows(download("law.json"), download(question_file), missing_evidence)
         return
     if name == "r2gqa":
         from openpyxl import load_workbook
@@ -164,7 +167,8 @@ def main():
     config = read_json(artifact / "config.json")
     rows = []
     skipped = 0
-    for index, (source_id, question, context, label) in enumerate(load_rows(args.dataset, split)):
+    missing_evidence = []
+    for index, (source_id, question, context, label) in enumerate(load_rows(args.dataset, split, missing_evidence)):
         if not isinstance(question, str) or not question.strip():
             raise ValueError(f"Missing question for source ID {source_id}")
         if not isinstance(context, str) or not context.strip():
@@ -185,6 +189,9 @@ def main():
     input_path.write_text(prepared, encoding="utf-8")
     print(f"Prepared {len(rows)} rows at {input_path}; skipped {skipped} empty contexts",
           flush=True)
+    if args.dataset == "alqac":
+        print(f"Skipped {len(missing_evidence)} ALQAC rows without complete gold evidence",
+              flush=True)
     if args.prepare_only:
         return
     cache = args.out / f"activations-{cache_key}"
@@ -226,6 +233,9 @@ def main():
                   truncated_contexts=sum(row["context_truncated"] for row in meta)
                   if all("context_truncated" in row for row in meta) else None,
                   limit=args.limit, metrics=metrics)
+    if args.dataset == "alqac":
+        report["skipped_missing_evidence"] = len(missing_evidence)
+        report["missing_evidence"] = missing_evidence
     with (args.out / "predictions.jsonl").open("w", encoding="utf-8") as handle:
         for row, score, label in zip(meta, scores, labels):
             result = dict(id=by_id[row["id"]]["source_id"], question=row["question"],
