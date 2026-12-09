@@ -47,15 +47,16 @@ def read_json(path):
 def alqac_rows(laws, questions):
     index = {}
     for law in laws:
+        law_id = law.get("id", law.get("law_id"))
         articles = law.get("articles", law.get("items"))
-        if not isinstance(articles, list):
+        if law_id is None or not isinstance(articles, list):
             raise ValueError(f"Unknown ALQAC law schema: {list(law)}")
         for article in articles:
             aid = article.get("article_id", article.get("aid", article.get("id")))
             body = article.get("text", article.get("content", article.get("content_Article")))
             if aid is None or not isinstance(body, str) or not body.strip():
                 raise ValueError(f"Unknown or empty ALQAC article schema: {list(article)}")
-            key = str(law["law_id"]), str(aid)
+            key = str(law_id), str(aid)
             if key in index and index[key] != body:
                 raise ValueError(f"Conflicting ALQAC article IDs: {key}")
             index[key] = body
