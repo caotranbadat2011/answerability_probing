@@ -31,6 +31,10 @@ uv pip install --python .venv-eval/bin/python -r requirements-probe.txt
 ```
 
 Use `--prepare-only` for a data-only check. Omit `--limit` for the full split.
+Pass `--split all` to run every published split and write reports to split-specific
+subdirectories under `--out`. ViQuAD2, ViMedAQA and R2GQA run train, validation
+and test. ViHealthQA, ViBidLQA and ALQAC 2025 run train and test.
+Use `--split train`, `--split validation` or `--split test` for a single split.
 Choose separate output directories for different datasets and conditions.
 The runner exports report.json and predictions.jsonl next to its activation cache.
 See context_truncated in predictions and truncated_contexts in the report.

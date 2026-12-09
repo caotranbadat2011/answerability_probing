@@ -13,6 +13,7 @@ from zipfile import ZipFile
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from evaluate_probe import auroc, binary_metrics, load_cache, predict
 
 
@@ -20,6 +21,14 @@ HF = {
     "viquad2": "taidng/UIT-ViQuAD2.0",
     "vihealthqa": "tarudesu/ViHealthQA",
     "vimedaqa": "tmnam20/ViMedAQA",
+}
+SPLITS = {
+    "viquad2": ("train", "validation", "test"),
+    "vihealthqa": ("train", "test"),
+    "vimedaqa": ("train", "validation", "test"),
+    "r2gqa": ("train", "validation", "test"),
+    "vibidlqa": ("train", "test"),
+    "alqac": ("train", "test"),
 }
 SOURCES = {
     "viquad2": "provided_passage",
@@ -70,14 +79,16 @@ def load_rows(name, split):
                 "nguyenlab/ALQAC", f"ALQAC_2025/{filename}", repo_type="dataset"
             ))
 
-        yield from alqac_rows(download("law.json"), download("private_test_GOLD.json"))
+        question_file = {"train": "train.json", "test": "private_test_GOLD.json"}[split]
+        yield from alqac_rows(download("law.json"), download(question_file))
         return
     if name == "r2gqa":
         from openpyxl import load_workbook
 
         url = "https://raw.githubusercontent.com/DoPhamPhucTinh/R2GQA/main/ViRHE4QA.zip"
         with urlopen(url, timeout=60) as response, ZipFile(io.BytesIO(response.read())) as archive:
-            workbook = load_workbook(io.BytesIO(archive.read("raw_excel/test.xlsx")),
+            sheet = "val" if split == "validation" else split
+            workbook = load_workbook(io.BytesIO(archive.read(f"raw_excel/{sheet}.xlsx")),
                                      read_only=True, data_only=True)
             try:
                 values = workbook.active.values
@@ -93,7 +104,7 @@ def load_rows(name, split):
         import csv
         from huggingface_hub import hf_hub_download
 
-        path = hf_hub_download("ntphuc149/ViBidLQA", "ViBiDLQA_test.csv", repo_type="dataset")
+        path = hf_hub_download("ntphuc149/ViBidLQA", f"ViBiDLQA_{split}.csv", repo_type="dataset")
         with Path(path).open(encoding="utf-8-sig", newline="") as handle:
             for index, row in enumerate(csv.DictReader(handle)):
                 yield index, row["question"], row["context"], 1
@@ -119,15 +130,37 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--prepare-only", action="store_true")
-    parser.add_argument("--viquad-split", choices=["validation", "test"], default="validation")
+    split_option = parser.add_mutually_exclusive_group()
+    split_option.add_argument("--split", choices=["train", "validation", "test", "all"])
+    split_option.add_argument("--viquad-split", choices=SPLITS["viquad2"])
     args = parser.parse_args()
     if args.limit < 0:
         parser.error("--limit cannot be negative")
 
+    if args.viquad_split and args.dataset != "viquad2":
+        parser.error("--viquad-split only applies to viquad2")
+    available = SPLITS[args.dataset]
+    split = args.split or args.viquad_split or (
+        "validation" if args.dataset == "viquad2" else "test"
+    )
+    if split == "all":
+        print(f"Available splits for {args.dataset}: {', '.join(available)}", flush=True)
+        for name in available:
+            command = [
+                sys.executable, "-B", "-u", str(Path(__file__).resolve()),
+                args.dataset, "--split", name, "--out", str(args.out / name),
+                "--limit", str(args.limit),
+            ]
+            if args.prepare_only:
+                command.append("--prepare-only")
+            subprocess.run(command, check=True)
+        return
+    if split not in available:
+        parser.error(f"{args.dataset} provides these splits: {', '.join(available)}")
+
     here = Path(__file__).resolve().parent
     artifact = here.parent.parent / "artifacts/qwen3-4b-paper-probe"
     config = read_json(artifact / "config.json")
-    split = args.viquad_split if args.dataset == "viquad2" else "test"
     rows = []
     skipped = 0
     for index, (source_id, question, context, label) in enumerate(load_rows(args.dataset, split)):
