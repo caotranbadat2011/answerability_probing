@@ -141,7 +141,7 @@ def main() -> None:
             style="bare",
             enable_thinking=False,
         )
-        encoded.append((ids, row))
+        encoded.append((ids, {**row, "context_truncated": was_truncated}))
         truncated += int(was_truncated)
     encoded.sort(key=lambda pair: len(pair[0]))
 
@@ -193,6 +193,7 @@ def main() -> None:
                                 "answerable": int(row["answerable"]),
                                 "split": row.get("split"),
                                 "question": row["question"],
+                                "context_truncated": row["context_truncated"],
                             },
                             ensure_ascii=False,
                         )
