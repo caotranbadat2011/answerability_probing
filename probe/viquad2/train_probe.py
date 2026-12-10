@@ -83,6 +83,8 @@ def main() -> None:
     parser.add_argument("--validation-cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--l2-values", default="0.0001,0.001,0.01")
+    parser.add_argument("--fixed-hidden-state-index", type=int,
+                        help="Fit one layer and L2 on train; use all validation for calibration")
     parser.add_argument("--selection-fraction", type=float, default=0.5)
     threshold_group = parser.add_mutually_exclusive_group()
     threshold_group.add_argument("--target-refusal-recall", type=float, default=None)
@@ -94,6 +96,7 @@ def main() -> None:
     parser.add_argument("--wandb", action="store_true")
     parser.add_argument("--wandb-project", default="answerability-probing-viquad2")
     parser.add_argument("--wandb-run-name", default=None)
+    parser.add_argument("--wandb-artifact-name", default="qwen3-4b-viquad2-answerability-probe")
     args = parser.parse_args()
 
     device = pick_device(args.device)
@@ -104,10 +107,19 @@ def main() -> None:
             raise ValueError(f"Train/validation cache mismatch for {key}: {train_config.get(key)!r} != {val_config.get(key)!r}")
     train_labels = np.asarray([row["answerable"] for row in train_meta], dtype=np.int64)
     val_labels = np.asarray([row["answerable"] for row in val_meta], dtype=np.int64)
-    selection_indices, calibration_indices = stratified_partition(
-        val_labels, args.selection_fraction, args.seed
-    )
     l2_values = [float(value) for value in args.l2_values.split(",")]
+    fixed_layer = args.fixed_hidden_state_index
+    if fixed_layer is None:
+        selection_indices, calibration_indices = stratified_partition(
+            val_labels, args.selection_fraction, args.seed
+        )
+        layers = range(train_config["n_layers"])
+    else:
+        if not 1 <= fixed_layer <= train_config["n_layers"] or len(l2_values) != 1:
+            parser.error("Fixed mode requires a valid hidden-state index and exactly one L2 value")
+        selection_indices = np.array([], dtype=int)
+        calibration_indices = np.arange(len(val_labels))
+        layers = ()
     args.out.mkdir(parents=True, exist_ok=True)
 
     print(
@@ -116,7 +128,7 @@ def main() -> None:
     )
     sweep = []
     best = None
-    for layer in range(train_config["n_layers"]):
+    for layer in layers:
         x_train = np.asarray(train_acts[:, layer, :])
         x_select = np.asarray(val_acts[selection_indices, layer, :])
         for l2 in l2_values:
@@ -136,18 +148,20 @@ def main() -> None:
                 best = record
             print(f"layer={layer:02d} hidden_state={layer + 1:02d} l2={l2:g} AUROC={score:.4f}", flush=True)
 
+    if fixed_layer is not None:
+        best = {"layer": fixed_layer - 1, "l2": l2_values[0], "selection_auroc": None}
     assert best is not None
     best_layer = best["layer"]
-    print(f"Best: block {best_layer}, hidden_states[{best_layer + 1}], l2={best['l2']:g}, AUROC={best['selection_auroc']:.4f}")
+    print(f"Using block {best_layer}, hidden_states[{best_layer + 1}], l2={best['l2']:g}")
 
-    # Refit after model selection with train + selection; calibration remains untouched.
-    refit_features = np.concatenate(
-        [np.asarray(train_acts[:, best_layer, :]), np.asarray(val_acts[selection_indices, best_layer, :])]
-    )
-    refit_labels = np.concatenate([train_labels, val_labels[selection_indices]])
+    fit_features = np.asarray(train_acts[:, best_layer, :])
+    fit_labels = train_labels
+    if len(selection_indices):
+        fit_features = np.concatenate([fit_features, val_acts[selection_indices, best_layer, :]])
+        fit_labels = np.concatenate([fit_labels, val_labels[selection_indices]])
     final_model = fit_probe(
-        refit_features,
-        refit_labels,
+        fit_features,
+        fit_labels,
         device,
         best["l2"],
         args.class_weight,
@@ -181,6 +195,7 @@ def main() -> None:
         "layer_semantics": "transformer_block_output",
         "hidden_size": train_config["hidden_size"],
         "prompt_style": train_config["prompt_style"],
+        "pooling": train_config["pooling"],
         "max_len": train_config["max_len"],
         "enable_thinking": False,
         "label_mapping": {"unanswerable": 0, "answerable": 1},
@@ -245,7 +260,8 @@ def main() -> None:
                 record["l2"],
                 record["selection_auroc"],
             )
-        run.log({"layer_sweep": table})
+        if sweep:
+            run.log({"layer_sweep": table})
         run.summary.update(
             {
                 "best_layer": best_layer,
@@ -257,7 +273,7 @@ def main() -> None:
             }
         )
         artifact = wandb.Artifact(
-            name="qwen3-4b-viquad2-answerability-probe",
+            name=args.wandb_artifact_name,
             type="answerability-probe",
         )
         artifact.add_dir(str(args.out))
