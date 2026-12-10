@@ -85,6 +85,8 @@ def main() -> None:
     parser.add_argument("--l2-values", default="0.0001,0.001,0.01")
     parser.add_argument("--fixed-hidden-state-index", type=int,
                         help="Fit one layer and L2 on train; use all validation for calibration")
+    parser.add_argument("--tydi-cache", type=Path)
+    parser.add_argument("--udhr-cache", type=Path)
     parser.add_argument("--selection-fraction", type=float, default=0.5)
     threshold_group = parser.add_mutually_exclusive_group()
     threshold_group.add_argument("--target-refusal-recall", type=float, default=None)
@@ -109,6 +111,9 @@ def main() -> None:
     val_labels = np.asarray([row["answerable"] for row in val_meta], dtype=np.int64)
     l2_values = [float(value) for value in args.l2_values.split(",")]
     fixed_layer = args.fixed_hidden_state_index
+    if args.tydi_cache or args.udhr_cache:
+        if fixed_layer is None or not (args.tydi_cache and args.udhr_cache):
+            parser.error("Combining paper data requires both paper caches and fixed-layer mode")
     if fixed_layer is None:
         selection_indices, calibration_indices = stratified_partition(
             val_labels, args.selection_fraction, args.seed
@@ -159,6 +164,32 @@ def main() -> None:
     if len(selection_indices):
         fit_features = np.concatenate([fit_features, val_acts[selection_indices, best_layer, :]])
         fit_labels = np.concatenate([fit_labels, val_labels[selection_indices]])
+    fit_sources = {"train": len(train_labels)}
+    if len(selection_indices):
+        fit_sources["validation_selection"] = len(selection_indices)
+    if args.tydi_cache:
+        fit_sources = {"ViProbe/train": len(train_labels)}
+        feature_parts, label_parts = [fit_features], [fit_labels]
+        for source, path in (("tydi", args.tydi_cache), ("udhr", args.udhr_cache)):
+            paper_config, meta, acts = load_cache(path)
+            if paper_config.get("source") != source or paper_config.get("split") != (
+                "train" if source == "tydi" else "udhr"
+            ):
+                raise ValueError(f"Unexpected source or split in {path}")
+            for key in ("model", "hidden_size", "prompt_style", "pooling", "enable_thinking"):
+                if paper_config.get(key) != train_config.get(key):
+                    raise ValueError(f"Paper cache mismatch for {key}: {path}")
+            column = paper_config["saved_layers"].index(fixed_layer)
+            keep = [i for i, row in enumerate(meta)
+                    if source != "tydi" or not row.get("in_organizer_sample", False)]
+            if not keep:
+                raise ValueError(f"No eligible rows in {path}")
+            feature_parts.append(acts[keep, column, :])
+            label_parts.append(np.asarray([meta[i]["answerable"] for i in keep]))
+            fit_sources[source] = len(keep)
+        fit_features = np.concatenate(feature_parts)
+        fit_labels = np.concatenate(label_parts)
+        print(f"Fit sources: {fit_sources}", flush=True)
     final_model = fit_probe(
         fit_features,
         fit_labels,
@@ -207,6 +238,7 @@ def main() -> None:
         "seed": args.seed,
         "selection_auroc": best["selection_auroc"],
         "calibration_metrics": threshold_metrics,
+        "fit_sources": fit_sources,
         "threshold_selection": {
             "target_refusal_recall": args.target_refusal_recall,
             "min_answerable_accuracy": args.min_answerable_accuracy,
@@ -243,6 +275,7 @@ def main() -> None:
             config={
                 "model": train_config["model"],
                 "train_rows": len(train_labels),
+                "fit_sources": fit_sources,
                 "validation_rows": len(val_labels),
                 "layers": train_config["n_layers"],
                 "l2_values": l2_values,
