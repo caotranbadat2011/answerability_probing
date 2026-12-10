@@ -72,7 +72,8 @@ if [[ "${INCLUDE_PAPER_DATA:-0}" == "1" ]]; then
       if [[ "$source" == udhr ]]; then
         per_language="$UDHR_LIMIT"
       fi
-      "$PYTHON" -u probe/probing/extract_activations.py \
+      PYTHONPATH="$PWD/probe/probing${PYTHONPATH:+:$PYTHONPATH}" \
+        "$PYTHON" -u probe/probing/extract_activations.py \
         --source "$source" --split train --limit-per-lang "$per_language" \
         --model "$MODEL" --prompt-style bare --pooling last --max-len 1024 \
         --save-layers "$LAYER" --token-budget "${TOKEN_BUDGET:-8192}" \
